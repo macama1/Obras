@@ -199,6 +199,12 @@ function doPost(e) {
       case 'createNewObra':
         result = createNewObra(payload.data, usuario);
         break;
+      case 'getCuentas': // casas matrices de las constructoras (cuentas.gs)
+        result = getCuentas(usuario);
+        break;
+      case 'createCuenta':
+        result = createCuenta(payload.data, usuario);
+        break;
       default:
         throw new Error("Acción no reconocida: " + payload.action);
     }
@@ -310,15 +316,27 @@ function editObra(id, updates, usuario, ubicacion) {
 }
 
 function editObraSinLock_(id, updates, usuario, ubicacion) {
-  const hoja = hojaCarteras_();
-  const datos = valoresHoja_(hoja);
-  const encabezados = datos[0];
+  let hoja = hojaCarteras_();
+  let datos = valoresHoja_(hoja);
+  let encabezados = datos[0];
   
-  const filaIndex = datos.slice(1).findIndex(fila => String(fila[COL_ID - 1]) === String(id));
+  let filaIndex = datos.slice(1).findIndex(fila => String(fila[COL_ID - 1]) === String(id));
+
+  // Si no es una obra, puede ser una casa matriz (hoja Cuentas).
+  let esCuenta = false;
+  if (filaIndex === -1) {
+    const hojaC = hojaCuentas_();
+    const datosC = valoresHoja_(hojaC);
+    const i = datosC.slice(1).findIndex(fila => String(fila[COL_ID - 1]) === String(id));
+    if (i !== -1) { hoja = hojaC; datos = datosC; encabezados = datosC[0]; filaIndex = i; esCuenta = true; }
+  }
 
   // Para un vendedor, una obra ajena responde igual que una inexistente: no revela que existe.
   const colVendedorFila = encabezados.indexOf('Vendedor');
-  if (filaIndex === -1 || !puedeVerFila_(datos[filaIndex + 1], colVendedorFila, usuario)) {
+  const permitido = filaIndex !== -1 && (esCuenta
+    ? puedeVerCuenta_(datos[filaIndex + 1], encabezados, usuario)
+    : puedeVerFila_(datos[filaIndex + 1], colVendedorFila, usuario));
+  if (!permitido) {
     throw new Error(`La obra ${id} no está en tu cartera.`);
   }
   
@@ -336,7 +354,7 @@ function editObraSinLock_(id, updates, usuario, ubicacion) {
   
   // Si cambió la dirección y no viene una ubicación GPS, se vuelve a ubicar la obra en el mapa.
   const cambioDireccion = ['Dirección', 'Comuna', 'Región'].some(k => k in updates);
-  if (cambioDireccion && !('Latitud' in updates)) {
+  if (cambioDireccion && !('Latitud' in updates) && !esCuenta) {
     try { ubicarFilaEnMapa_(hoja, filaNumeroReal); } catch (e) { Logger.log('No se pudo ubicar en el mapa: ' + e); }
   }
 
@@ -416,6 +434,9 @@ function buscarObraRepetida_(datos, encabezados, data) {
 }
 
 function createNewObraSinLock_(data, usuario) {
+  // Las casas matrices de constructoras van a la hoja Cuentas (versiones antiguas de la app aún las mandan aquí).
+  if (esCasaMatrizFila_(data['Obra / PDV'], data['Estado de Obra'], data['Canal'])) return createCuentaSinLock_(data, usuario);
+
   // Jefatura asigna a cualquiera; un jefe zonal a sí mismo o a su equipo; un vendedor, solo a sí mismo.
   if (usuario && !esJefatura_(usuario) && !estaEnAlcance_(data['Vendedor'], usuario)) {
     data['Vendedor'] = usuario.vendedor;
@@ -447,20 +468,8 @@ function createNewObraSinLock_(data, usuario) {
   let ultimaFilaConId = 1;
   todosLosIds.forEach((id, i) => { if (String(id).trim()) ultimaFilaConId = i + 2; });
   
-  let maxNumero = 0;
-  todosLosIds.forEach(id => {
-    if (typeof id === 'string' && id.length > 1) {
-      const match = id.match(/\d+$/);
-      if (match) {
-        const numero = parseInt(match[0], 10);
-        if (!isNaN(numero) && numero > maxNumero) {
-          maxNumero = numero;
-        }
-      }
-    }
-  });
-  
-  const nuevoNumero = maxNumero + 1;
+  // El número se busca en todas las hojas (Carteras, Cuentas, Asignables y Desecho): es único sin importar la letra.
+  const nuevoNumero = maxNumeroId_() + 1;
   const canal = data['Canal'] || '';
   let prefijo = 'X'; 
 

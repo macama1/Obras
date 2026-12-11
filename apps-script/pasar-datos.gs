@@ -29,13 +29,8 @@ function moverNoAsignadasAConsolidado() {
     if (direccion) existingDirecciones.add(direccion);
   });
 
-  // --- Buscar el ID más alto para continuar la numeración ---
-  let maxNumero = 0;
-  dataCon.forEach(r => {
-    const m = String(r[0]).match(/\d+$/);
-    if (m) maxNumero = Math.max(maxNumero, parseInt(m[0], 10));
-  });
-  let nextID = maxNumero;
+  // --- El ID más alto de toda la base (Carteras, Cuentas, Asignables y Desecho) ---
+  let nextID = maxNumeroId_(ss);
 
   // Última fila con código en Carteras (las filas vacías de más abajo no cuentan).
   let ultimaCon = dataCon.length;
@@ -50,6 +45,7 @@ function moverNoAsignadasAConsolidado() {
   const dataBase = baseSheet.getRange(2, 1, lastRowBase - 1, baseSheet.getLastColumn()).getValues();
 
   const rowsToMove = [];
+  const rowsToCuentas = []; // casas matrices de constructoras: van a la hoja Cuentas
   const rowsToKeep = [];
   dataBase.forEach(row => {
     const vendedor = row[cBase('Vendedor')];
@@ -71,11 +67,30 @@ function moverNoAsignadasAConsolidado() {
       estadoX !== 'Desechada/Terminada' &&
       !esDuplicado;
 
-    if (cumpleCondicion) rowsToMove.push(row);
+    if (cumpleCondicion && esCasaMatrizFila_(row[cBase('Obra / PDV')], estado, row[cBase('Canal')])) rowsToCuentas.push(row);
+    else if (cumpleCondicion) rowsToMove.push(row);
     else rowsToKeep.push(row);
   });
 
-  if (rowsToMove.length > 0) {
+  if (rowsToCuentas.length > 0) {
+    const hojaCu = hojaCuentas_(ss);
+    const encCu = hojaCu.getRange(1, 1, 1, hojaCu.getLastColumn()).getValues()[0].map(String);
+    let anchoCu = encCu.length;
+    while (anchoCu > 0 && !encCu[anchoCu - 1]) anchoCu--;
+    const filasCu = rowsToCuentas.map(row => {
+      const f = filaParaConsolidado_(row, encBase, encCu).slice(0, anchoCu);
+      nextID++;
+      f[0] = 'c' + nextID;
+      const orden = encCu.indexOf('Orden');
+      if (orden !== -1 && orden < anchoCu) f[orden] = '';
+      return f;
+    });
+    const ultimaCu = valoresHoja_(hojaCu).length;
+    if (ultimaCu + filasCu.length > hojaCu.getMaxRows()) hojaCu.insertRowsAfter(hojaCu.getMaxRows(), filasCu.length + 50);
+    hojaCu.getRange(ultimaCu + 1, 1, filasCu.length, anchoCu).setValues(filasCu);
+  }
+
+  if (rowsToMove.length > 0 || rowsToCuentas.length > 0) {
     // Convertir cada fila a las columnas de Carteras, con código nuevo.
     let ancho = encCon.length;
     while (ancho > 0 && !encCon[ancho - 1]) ancho--;
@@ -87,7 +102,7 @@ function moverNoAsignadasAConsolidado() {
       if (orden !== -1 && orden < ancho) f[orden] = '';
       return f;
     });
-    consolidadoSheet.getRange(ultimaCon + 2, 1, filas.length, ancho).setValues(filas);
+    if (filas.length) consolidadoSheet.getRange(ultimaCon + 2, 1, filas.length, ancho).setValues(filas);
 
     // Limpiar "Asignables" y reescribir las que quedan.
     baseSheet.getRange(2, 1, lastRowBase - 1, baseSheet.getLastColumn()).clearContent();
@@ -97,7 +112,7 @@ function moverNoAsignadasAConsolidado() {
       baseSheet.getRange(2, 1, rowsToKeep.length, rowsToKeep[0].length).setValues(rowsToKeep);
     }
 
-    ui.alert(`${rowsToMove.length} fila(s) movidas correctamente a "Carteras".`);
+    ui.alert(`${rowsToMove.length} fila(s) movidas a "Carteras"` + (rowsToCuentas.length ? ` y ${rowsToCuentas.length} casa(s) matriz a "Cuentas".` : '.'));
   } else {
     ui.alert('No hay filas que cumplan las condiciones para ser movidas.');
   }

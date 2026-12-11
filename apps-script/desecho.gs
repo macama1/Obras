@@ -1,6 +1,6 @@
 // =====================================================================
 // PASO DIARIO A DESECHO
-// Todos los días a las 6:00 saca de "Carteras" y "Asignables" las obras que:
+// Todos los días a las 6:00 saca de "Carteras", "Asignables" y "Cuentas" las filas que:
 //   - tienen Estado de Obra "Terminada" o "Repetida", o
 //   - tienen Vendedor "No Asignable" (también "Desechada" y "Sin Asignación", los nombres antiguos).
 // Las copia al final de "Desecho" por nombre de columna, con el "Motivo de salida"
@@ -59,7 +59,8 @@ function moverADesechoSinLock_(simular) {
   const fecha = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'dd-MM-yyyy');
   const origenes = [
     { nombre: 'Carteras', hoja: hojaCarteras_(libro) },
-    { nombre: 'Asignables', hoja: hojaAsignables_(libro) }
+    { nombre: 'Asignables', hoja: hojaAsignables_(libro) },
+    { nombre: 'Cuentas', hoja: hojaCuentas_(libro) }
   ];
   const nuevas = [];
   const resumen = [];

@@ -100,3 +100,15 @@ export function universoDe(estado: string, canal: string): Universo {
 export const CASA_MATRIZ = 'Casa Matriz';
 export const esCasaMatriz = (estado: string, canal: string) =>
   universoDe(estado, canal) === 'obras' && normalizar(estado) === 'no aplica';
+
+// Claves para reconocer a un cliente por su RUT o por su nombre sin "S.A.", "Ltda", "Constructora", etc.
+// (la misma regla que usa el Apps Script para unir una obra con la casa matriz de su constructora).
+const GENERICOS = /\b(s ?a|s ?p ?a|spa|ltda|limitada|ltd|y cia|cia|e i r l|eirl|sociedad|constructora|inmobiliaria|empresa|empresas|de|del|la|y|e|ingenieria|construccion|construcciones|inversiones|chile|s)\b/g;
+export const nombreCliente = (s: string) => normalizar(s).replace(/[^a-z0-9 ]/g, ' ').replace(GENERICOS, ' ').replace(/\s+/g, ' ').trim();
+export const rutCliente = (s: string) => { const r = String(s || '').replace(/[^0-9kK]/g, '').toUpperCase(); return r.length >= 7 ? r : ''; };
+export function clavesCliente(rut: string, empresa: string) {
+  const k: string[] = [];
+  const r = rutCliente(rut); if (r) k.push('r:' + r);
+  const n = nombreCliente(empresa); if (n) k.push('n:' + n);
+  return k;
+}
