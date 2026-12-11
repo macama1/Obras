@@ -313,3 +313,8 @@ details.more[open] summary::before { content: '−'; }
 @media (max-width: 560px) { .universos { grid-template-columns: 1fr; } .universo { min-height: 0; } }
 .seg-universo { margin: 0 0 12px; }
 .track-tag.canal { color: var(--muted); }
+
+/* Casa matriz dentro de la ficha de una obra */
+.cm-dato { font-size: 15px; margin: 0 0 8px; }
+.cm-dato .fresh { margin-left: 6px; }
+.cm-form { margin-top: 6px; }

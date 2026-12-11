@@ -89,6 +89,8 @@ function asignarPorCarteraSinLock_(simular) {
     if (i === 0 || !String(f[N('Obra / PDV')]).trim()) return;
     if (VENDEDORES_PENDIENTES.indexOf(normalizarTexto(f[N('Vendedor')])) === -1) return;
     if (ESTADOS_NO_ASIGNABLES.indexOf(normalizarTexto(f[N('Estado de Obra')])) !== -1) return;
+    // Las casas matrices no se asignan por cartera: van a la hoja Cuentas.
+    if (esCasaMatrizFila_(f[N('Obra / PDV')], f[N('Estado de Obra')], f[N('Canal')])) return;
     const reg = normalizarTexto(f[N('Región')]);
     const rut = rutCliente_(f[N('Rut Empresa')]), nom = nombreCliente_(f[N('Empresa')]);
     let dueños = rut && cartera['r:' + rut + '|' + reg], via = 'RUT';
@@ -128,8 +130,7 @@ function asignarPorCarteraSinLock_(simular) {
 
   // 3. Pasar a Carteras (por nombre de columna) con código nuevo.
   if (aMover.length) {
-    let max = 0;
-    dc.slice(1).forEach(f => { const m = String(f[COL_ID - 1]).match(/\d+$/); if (m) max = Math.max(max, parseInt(m[0], 10)); });
+    let max = maxNumeroId_(libro);
     let ultima = dc.length - 1;
     while (ultima > 0 && !String(dc[ultima][COL_ID - 1]).trim()) ultima--;
     const filas = aMover.map(x => {
