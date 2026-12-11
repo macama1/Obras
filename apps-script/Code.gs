@@ -1,6 +1,11 @@
 // ========= CONFIGURACIÓN HOJA MAESTRA =========
 const ID_HOJA_CONSOLIDADO = "1Am-KA1ziov7xUdpIvaHvpElWLR2aglcmpQTkjNoSyH4"; // Reemplaza con el ID real de tu Google Sheet
-const NOMBRE_HOJA_MAESTRA = "Consolidado";
+// Las tres hojas de la base se buscan por su ID interno (el número que sale en la URL como gid=),
+// no por nombre: así se pueden renombrar sin que la app deje de funcionar.
+const ID_PESTANA_CARTERAS = 654722780;    // "Carteras" (antes "Consolidado"): obras con vendedor
+const ID_PESTANA_ASIGNABLES = 1765312726; // "Asignables" (antes "No Asignadas"): sin vendedor todavía
+const ID_PESTANA_DESECHO = 396968722;     // "Desecho": Terminadas, Repetidas y No Asignables
+const NOMBRE_HOJA_MAESTRA = "Carteras";   // solo para mensajes
 const NOMBRE_HOJA_REGISTRO = "Registro de Visitas";
 const NOMBRE_HOJA_CLIENTES = "Clientes";
 
@@ -13,7 +18,9 @@ const COL_REGION = 7; // Columna G
 const COL_ULTIMA_ACTUALIZACION = 11; // Columna K (Ajusta si cambió)
 
 // Columnas que nunca se pueden sobrescribir desde la app.
-const COLUMNAS_PROTEGIDAS = ['ID', 'Orden'];
+// "Fecha de Ingreso" = cuándo entró la obra al radar; se llena sola y no se cambia después.
+const COL_FECHA_INGRESO = 'Fecha de Ingreso';
+const COLUMNAS_PROTEGIDAS = ['ID', 'Orden', COL_FECHA_INGRESO];
 // Columnas que solo jefatura puede cambiar (un vendedor no puede pasarse obras ni cambiar el historial).
 const COLUMNAS_SOLO_JEFATURA = ['Vendedor', 'Historial de ejecutivos'];
 
@@ -30,6 +37,16 @@ const NOMBRE_HOJA_USUARIOS = "Usuarios";
 const EXIGIR_LOGIN = false;
 
 // =============================================
+
+// Devuelve una hoja del libro por su ID interno (gid).
+function pestana_(libro, idPestana) {
+  const hoja = libro.getSheets().find(h => h.getSheetId() === idPestana);
+  if (!hoja) throw new Error('No se encontró la hoja con ID ' + idPestana + ' en la planilla del radar.');
+  return hoja;
+}
+function hojaCarteras_(libro) { return pestana_(libro || SpreadsheetApp.openById(ID_HOJA_CONSOLIDADO), ID_PESTANA_CARTERAS); }
+function hojaAsignables_(libro) { return pestana_(libro || SpreadsheetApp.openById(ID_HOJA_CONSOLIDADO), ID_PESTANA_ASIGNABLES); }
+function hojaDesecho_(libro) { return pestana_(libro || SpreadsheetApp.openById(ID_HOJA_CONSOLIDADO), ID_PESTANA_DESECHO); }
 
 // Compara regiones sin tildes ni mayúsculas y acepta nombre corto/largo
 // ("Aysén" == "Aysén del General Carlos Ibáñez del Campo").
@@ -127,14 +144,14 @@ function crearHojaUsuarios() {
   if (libro.getSheetByName(NOMBRE_HOJA_USUARIOS)) {
     throw new Error('La hoja Usuarios ya existe; no se modificó.');
   }
-  const hojaObras = libro.getSheetByName(NOMBRE_HOJA_MAESTRA);
+  const hojaObras = hojaCarteras_(libro);
   const datos = valoresHoja_(hojaObras);
   const col = datos[0].indexOf('Vendedor');
   const vistos = {};
   datos.slice(1).forEach(f => {
     const nombre = String(f[col] || '').trim();
     const clave = normalizarTexto(nombre);
-    if (nombre && !vistos[clave] && clave !== 'sin asignar' && clave !== 'sin asignacion') vistos[clave] = nombre;
+    if (nombre && !vistos[clave] && ['sin asignar', 'sin asignacion', 'no asignable', 'asignable', 'sin cobertura', 'desechada'].indexOf(clave) === -1) vistos[clave] = nombre;
   });
   const hoja = libro.insertSheet(NOMBRE_HOJA_USUARIOS);
   const filas = [['Correo', 'Vendedor', 'Rol', 'Equipo']]
@@ -181,6 +198,12 @@ function doPost(e) {
         break;
       case 'createNewObra':
         result = createNewObra(payload.data, usuario);
+        break;
+      case 'getCuentas': // casas matrices de las constructoras (cuentas.gs)
+        result = getCuentas(usuario);
+        break;
+      case 'createCuenta':
+        result = createCuenta(payload.data, usuario);
         break;
       default:
         throw new Error("Acción no reconocida: " + payload.action);
@@ -234,7 +257,7 @@ function valoresHoja_(hoja) {
 }
 
 function getAllData(usuario) {
-  const hoja = SpreadsheetApp.openById(ID_HOJA_CONSOLIDADO).getSheetByName(NOMBRE_HOJA_MAESTRA);
+  const hoja = hojaCarteras_();
   const datos = valoresHoja_(hoja);
   const encabezados = datos.shift();
   const colVendedor = encabezados.indexOf('Vendedor');
@@ -254,13 +277,13 @@ function filaAObjeto_(encabezados, fila) {
 
 // --- FUNCIÓN getDataByRegion ---
 function getDataByRegion(region, usuario) {
-  const hoja = SpreadsheetApp.openById(ID_HOJA_CONSOLIDADO).getSheetByName(NOMBRE_HOJA_MAESTRA);
+  const hoja = hojaCarteras_();
   const datos = valoresHoja_(hoja);
   const encabezados = datos.shift(); // Quita encabezados
   
   const colRegionIndex = encabezados.indexOf("Región");
   if (colRegionIndex === -1) {
-    throw new Error("No se encontró la columna 'Región' en la hoja Consolidado.");
+    throw new Error("No se encontró la columna 'Región' en la hoja Carteras.");
   }
 
   const colVendedor = encabezados.indexOf('Vendedor');
@@ -293,21 +316,33 @@ function editObra(id, updates, usuario, ubicacion) {
 }
 
 function editObraSinLock_(id, updates, usuario, ubicacion) {
-  const hoja = SpreadsheetApp.openById(ID_HOJA_CONSOLIDADO).getSheetByName(NOMBRE_HOJA_MAESTRA);
-  const datos = valoresHoja_(hoja);
-  const encabezados = datos[0];
+  let hoja = hojaCarteras_();
+  let datos = valoresHoja_(hoja);
+  let encabezados = datos[0];
   
-  const filaIndex = datos.slice(1).findIndex(fila => String(fila[COL_ID - 1]) === String(id));
+  let filaIndex = datos.slice(1).findIndex(fila => String(fila[COL_ID - 1]) === String(id));
+
+  // Si no es una obra, puede ser una casa matriz (hoja Cuentas).
+  let esCuenta = false;
+  if (filaIndex === -1) {
+    const hojaC = hojaCuentas_();
+    const datosC = valoresHoja_(hojaC);
+    const i = datosC.slice(1).findIndex(fila => String(fila[COL_ID - 1]) === String(id));
+    if (i !== -1) { hoja = hojaC; datos = datosC; encabezados = datosC[0]; filaIndex = i; esCuenta = true; }
+  }
 
   // Para un vendedor, una obra ajena responde igual que una inexistente: no revela que existe.
   const colVendedorFila = encabezados.indexOf('Vendedor');
-  if (filaIndex === -1 || !puedeVerFila_(datos[filaIndex + 1], colVendedorFila, usuario)) {
+  const permitido = filaIndex !== -1 && (esCuenta
+    ? puedeVerCuenta_(datos[filaIndex + 1], encabezados, usuario)
+    : puedeVerFila_(datos[filaIndex + 1], colVendedorFila, usuario));
+  if (!permitido) {
     throw new Error(`La obra ${id} no está en tu cartera.`);
   }
   
   const filaNumeroReal = filaIndex + 2; 
 
-  // Actualizar la hoja "Consolidado"
+  // Actualizar la hoja "Carteras"
   for (const key in updates) {
     if (COLUMNAS_PROTEGIDAS.indexOf(key) !== -1) continue;
     if (usuario && !esJefatura_(usuario) && COLUMNAS_SOLO_JEFATURA.indexOf(key) !== -1) continue;
@@ -319,7 +354,7 @@ function editObraSinLock_(id, updates, usuario, ubicacion) {
   
   // Si cambió la dirección y no viene una ubicación GPS, se vuelve a ubicar la obra en el mapa.
   const cambioDireccion = ['Dirección', 'Comuna', 'Región'].some(k => k in updates);
-  if (cambioDireccion && !('Latitud' in updates)) {
+  if (cambioDireccion && !('Latitud' in updates) && !esCuenta) {
     try { ubicarFilaEnMapa_(hoja, filaNumeroReal); } catch (e) { Logger.log('No se pudo ubicar en el mapa: ' + e); }
   }
 
@@ -399,6 +434,9 @@ function buscarObraRepetida_(datos, encabezados, data) {
 }
 
 function createNewObraSinLock_(data, usuario) {
+  // Las casas matrices de constructoras van a la hoja Cuentas (versiones antiguas de la app aún las mandan aquí).
+  if (esCasaMatrizFila_(data['Obra / PDV'], data['Estado de Obra'], data['Canal'])) return createCuentaSinLock_(data, usuario);
+
   // Jefatura asigna a cualquiera; un jefe zonal a sí mismo o a su equipo; un vendedor, solo a sí mismo.
   if (usuario && !esJefatura_(usuario) && !estaEnAlcance_(data['Vendedor'], usuario)) {
     data['Vendedor'] = usuario.vendedor;
@@ -408,7 +446,7 @@ function createNewObraSinLock_(data, usuario) {
   const faltantes = obligatorios.filter(c => !String(data[c] || '').trim());
   if (faltantes.length) throw new Error('Faltan campos obligatorios: ' + faltantes.join(', '));
 
-  const hoja = SpreadsheetApp.openById(ID_HOJA_CONSOLIDADO).getSheetByName(NOMBRE_HOJA_MAESTRA);
+  const hoja = hojaCarteras_();
 
   const todo = valoresHoja_(hoja);
   const repetida = buscarObraRepetida_(todo, todo[0], data);
@@ -430,20 +468,8 @@ function createNewObraSinLock_(data, usuario) {
   let ultimaFilaConId = 1;
   todosLosIds.forEach((id, i) => { if (String(id).trim()) ultimaFilaConId = i + 2; });
   
-  let maxNumero = 0;
-  todosLosIds.forEach(id => {
-    if (typeof id === 'string' && id.length > 1) {
-      const match = id.match(/\d+$/);
-      if (match) {
-        const numero = parseInt(match[0], 10);
-        if (!isNaN(numero) && numero > maxNumero) {
-          maxNumero = numero;
-        }
-      }
-    }
-  });
-  
-  const nuevoNumero = maxNumero + 1;
+  // El número se busca en todas las hojas (Carteras, Cuentas, Asignables y Desecho): es único sin importar la letra.
+  const nuevoNumero = maxNumeroId_() + 1;
   const canal = data['Canal'] || '';
   let prefijo = 'X'; 
 
@@ -463,6 +489,7 @@ function createNewObraSinLock_(data, usuario) {
   const nuevaFila = encabezados.map(encabezado => {
     if (encabezado === 'ID') return nuevoId;
     if (encabezado === 'Última Actualización') return new Date();
+    if (encabezado === COL_FECHA_INGRESO) return new Date();
     return data[encabezado] || '';
   });
   

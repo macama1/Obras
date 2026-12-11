@@ -5,7 +5,7 @@ import { postApi, mensajeServidor } from './api';
 import Login from './Login';
 import {
   canalesObras, canalesFeds, canalesConstructora, vendedorOptions, tipoConstruccionOptions, normalizar, todasLasComunas, regionDeComuna,
-  etapasObra, etapasCortas, estadosEspeciales, universoDe, nombreUniverso, esCasaMatriz, CASA_MATRIZ, type Universo,
+  etapasObra, etapasCortas, estadosEspeciales, universoDe, nombreUniverso, esCasaMatriz, clavesCliente, type Universo,
 } from './datos';
 import { useUbicacion, pedirPosicion, distanciaMetros, type Posicion } from './ubicacion';
 import type { UbicacionVendedor } from './Mapa';
@@ -147,7 +147,10 @@ const ETAPAS_RESUMEN: { etapa: string; nombre: string; clave?: boolean }[] = [
   { etapa: 'Terminaciones', nombre: 'Terminaciones' },
 ];
 
-function ResumenVendedor({ nombre, obras, universo }: { nombre: string; obras: Obra[]; universo: Universo }) {
+// Una casa matriz cuenta solo si el vendedor anotó una gestión (Próximos Pasos).
+const conGestion = (c: Obra) => txt(c, 'Próximos Pasos') !== '';
+
+function ResumenVendedor({ nombre, obras, universo, matrices = 0 }: { nombre: string; obras: Obra[]; universo: Universo; matrices?: number }) {
   const porEtapa = new Map<string, number>();
   const porCanal = new Map<string, number>();
   let compran = 0, atrasadas = 0;
@@ -162,10 +165,9 @@ function ResumenVendedor({ nombre, obras, universo }: { nombre: string; obras: O
   }
   return (
     <div className="resumen" aria-live="polite">
-      {universo === 'obras' ? (() => {
-        const cm = obras.filter(casaMatriz).length, n = obras.length - cm;
-        return <p className="resumen-t"><strong>{nombre}</strong> tiene <strong>{n}</strong> {n === 1 ? 'obra' : 'obras'}{cm > 0 && <> y <strong>{cm}</strong> {cm === 1 ? 'casa matriz' : 'casas matrices'}</>}</p>;
-      })() : <p className="resumen-t"><strong>{nombre}</strong> tiene <strong>{obras.length}</strong> FEDS</p>}
+      {universo === 'obras'
+        ? <p className="resumen-t"><strong>{nombre}</strong> tiene <strong>{obras.length}</strong> {obras.length === 1 ? 'obra' : 'obras'}{matrices > 0 && <> y gestionó <strong>{matrices}</strong> {matrices === 1 ? 'casa matriz' : 'casas matrices'}</>}</p>
+        : <p className="resumen-t"><strong>{nombre}</strong> tiene <strong>{obras.length}</strong> FEDS</p>}
       <div className="resumen-g">
         {universo === 'obras'
           ? ETAPAS_RESUMEN.map(x => (
@@ -181,15 +183,14 @@ function ResumenVendedor({ nombre, obras, universo }: { nombre: string; obras: O
   );
 }
 
-function MisObras({ usuario, universo, obras, cargando, error, posicion, onAbrir, onNueva, onUniverso }: {
-  usuario: Usuario; universo: Universo; obras: Obra[]; cargando: boolean; error: string; posicion: Posicion | null;
+function MisObras({ usuario, universo, obras, cuentas, cargando, error, posicion, onAbrir, onNueva, onUniverso }: {
+  usuario: Usuario; universo: Universo; obras: Obra[]; cuentas: Obra[]; cargando: boolean; error: string; posicion: Posicion | null;
   onAbrir: (o: Obra) => void; onNueva: (texto: string) => void; onUniverso: (u: Universo | null) => void;
 }) {
   const esObras = universo === 'obras';
   const [busqueda, setBusqueda] = useState('');
   const [vendedor, setVendedor] = useState('');
   const [orden, setOrden] = useState<'pendientes' | 'recientes'>('pendientes');
-  const [tipo, setTipo] = useState<'todo' | 'obras' | 'matriz'>('todo');
   const [limite, setLimite] = useState(40);
   const [modo, setModo] = useState<'lista' | 'mapa'>(() => { try { return localStorage.getItem('radar-modo') === 'mapa' ? 'mapa' : 'lista'; } catch { return 'lista'; } });
   const [ubicaciones, setUbicaciones] = useState<UbicacionVendedor[] | null>(null);
@@ -220,7 +221,6 @@ function MisObras({ usuario, universo, obras, cargando, error, posicion, onAbrir
     const q = normalizar(busqueda);
     const filtradas = obras.filter(o => {
       if (vendedor && normalizar(txt(o, 'Vendedor')) !== normalizar(vendedor)) return false;
-      if (esObras && tipo !== 'todo' && casaMatriz(o) !== (tipo === 'matriz')) return false;
       if (!q) return true;
       return ['Empresa', 'Obra / PDV', 'Comuna', 'ID', 'Dirección'].some(k => normalizar(txt(o, k)).includes(q));
     });
@@ -229,11 +229,13 @@ function MisObras({ usuario, universo, obras, cargando, error, posicion, onAbrir
       const da = dias(a) ?? 99999, db = dias(b) ?? 99999;
       return orden === 'pendientes' ? db - da : da - db;
     });
-  }, [obras, busqueda, vendedor, orden, tipo, esObras]);
+  }, [obras, busqueda, vendedor, orden]);
 
   const atrasadas = useMemo(() => obras.filter(o => { const d = diasDesde(o['Última Actualización']); return d === null || d > 45; }).length, [obras]);
   const cosa = esObras ? 'obras' : 'FEDS';
-  const nMatriz = useMemo(() => (esObras ? obras.filter(casaMatriz).length : 0), [obras, esObras]);
+  // Casas matrices con gestión, por vendedor (de la cuenta o, si no tiene, del que la gestionó: el de la cuenta).
+  const gestionadas = useMemo(() => (esObras ? cuentas.filter(conGestion) : []), [cuentas, esObras]);
+  const nGestion = (v?: string) => gestionadas.filter(c => !v || normalizar(txt(c, 'Vendedor')) === normalizar(v)).length;
   const titulo = usuario.rol === 'jefatura' ? (esObras ? 'Todas las obras' : 'Todos los FEDS')
     : usuario.rol === 'jefe zonal' ? `Tus ${cosa} y las de tu equipo` : `Tus ${cosa}`;
 
@@ -247,7 +249,7 @@ function MisObras({ usuario, universo, obras, cargando, error, posicion, onAbrir
       <h1 className="rc-title">{titulo}</h1>
       <p className="rc-sub">
         {cargando ? `Cargando ${cosa}…` : esObras
-          ? `${obras.length - nMatriz} obras y ${nMatriz} casas matrices. ${atrasadas} llevan más de 45 días sin actualizar.`
+          ? `${obras.length} obras${gestionadas.length ? ` y ${gestionadas.length} casas matrices con gestión` : ''}. ${atrasadas} llevan más de 45 días sin actualizar.`
           : `${obras.length} ferreterías, distribuidores y especialistas. ${atrasadas} llevan más de 45 días sin visita.`}
       </p>
 
@@ -275,12 +277,6 @@ function MisObras({ usuario, universo, obras, cargando, error, posicion, onAbrir
           <button className="chip chip-sm" aria-pressed={orden === 'pendientes'} onClick={() => setOrden('pendientes')}>Más atrasadas primero</button>
           <button className="chip chip-sm" aria-pressed={orden === 'recientes'} onClick={() => setOrden('recientes')}>Recién actualizadas</button>
         </>}
-        {esObras && nMatriz > 0 && <>
-          <span className="label">Ver:</span>
-          {([['todo', 'Todo'], ['obras', 'Solo obras'], ['matriz', 'Casas matrices']] as const).map(([k, l]) => (
-            <button key={k} className="chip chip-sm" aria-pressed={tipo === k} onClick={() => setTipo(k)}>{l}</button>
-          ))}
-        </>}
         {modo === 'mapa' && veVarias && (
           <button className="chip chip-sm" aria-pressed={verVendedores} onClick={() => setVerVendedores(v => !v)}>Mostrar vendedores</button>
         )}
@@ -297,10 +293,10 @@ function MisObras({ usuario, universo, obras, cargando, error, posicion, onAbrir
         </div>
       )}
       {!veVarias && !cargando && obras.length > 0 && (
-        <ResumenVendedor universo={universo} nombre="Tu cartera" obras={obras} />
+        <ResumenVendedor universo={universo} nombre="Tu cartera" obras={obras} matrices={nGestion(usuario.vendedor)} />
       )}
       {veVarias && vendedor && !cargando && (
-        <ResumenVendedor universo={universo} nombre={vendedor} obras={obras.filter(o => normalizar(txt(o, 'Vendedor')) === normalizar(vendedor))} />
+        <ResumenVendedor universo={universo} nombre={vendedor} obras={obras.filter(o => normalizar(txt(o, 'Vendedor')) === normalizar(vendedor))} matrices={nGestion(vendedor)} />
       )}
 
       {error && <p className="notice">{error}</p>}
@@ -337,7 +333,7 @@ function MisObras({ usuario, universo, obras, cargando, error, posicion, onAbrir
                       <span>{[txt(o, 'Comuna'), usuario.rol === 'jefatura' ? txt(o, 'ID') : ''].filter(Boolean).join(', ')}</span>
                       {veVarias && <span>{txt(o, 'Vendedor')}</span>}
                       {esObras
-                        ? (casaMatriz(o) ? <span className="track-tag canal">Casa matriz</span> : <MiniEtapas estado={txt(o, 'Estado de Obra')} />)
+                        ? <MiniEtapas estado={txt(o, 'Estado de Obra')} />
                         : txt(o, 'Canal') && <span className="track-tag canal">{txt(o, 'Canal')}</span>}
                     </span>
                   </button>
@@ -413,9 +409,93 @@ function MarcarEnObra({ datos, onMarcar, esObra = true }: { datos: Obra; onMarca
 }
 const conPosicion = (p: Posicion) => ({ 'Latitud': String(p.lat), 'Longitud': String(p.lng), 'Ubicación en mapa': 'GPS en obra' });
 
-function FichaObra({ usuario, universo, obra, posicion, onVolver, onGuardada, avisar }: {
-  usuario: Usuario; universo: Universo; obra: Obra; posicion: Posicion | null;
-  onVolver: () => void; onGuardada: (o: Obra) => void; avisar: (m: string, error?: boolean) => void;
+// Casa matriz de la constructora de una obra: no es una obra ni se cuenta en el radar,
+// pero el vendedor ve su dirección y contacto y registra aquí lo que gestiona con la oficina central.
+function CasaMatrizObra({ obra, cuenta, onCuenta, avisar }: {
+  obra: Obra; cuenta: Obra | null; onCuenta: (c: Obra) => void; avisar: (m: string, error?: boolean) => void;
+}) {
+  const [abierto, setAbierto] = useState(false);
+  const [pasos, setPasos] = useState('');
+  const [contacto, setContacto] = useState(crudo(cuenta, 'Contacto'));
+  const [compran, setCompran] = useState(txt(cuenta, 'Les Vendemos?'));
+  const [dir, setDir] = useState('');
+  const [lugar, setLugar] = useState({ comuna: '', region: '' });
+  const [guardando, setGuardando] = useState(false);
+  const d = cuenta ? diasDesde(cuenta['Última Actualización']) : null;
+
+  const guardar = async () => {
+    if (!pasos.trim()) { avisar('Escribe qué gestión hiciste con la casa matriz.', true); return; }
+    setGuardando(true);
+    try {
+      if (cuenta) {
+        const updates: Record<string, string> = { 'Próximos Pasos': pasos.trim() };
+        if (contacto.trim() !== txt(cuenta, 'Contacto')) updates['Contacto'] = contacto.trim();
+        if (compran && compran !== txt(cuenta, 'Les Vendemos?')) updates['Les Vendemos?'] = compran;
+        const r = await postApi<{ row?: Obra }>({ action: 'editObra', id: txt(cuenta, 'ID'), updates });
+        if (r.status !== 'success') throw new Error(mensajeServidor(r.message));
+        onCuenta(r.data?.row || { ...cuenta, ...updates });
+      } else {
+        const data = {
+          'Empresa': txt(obra, 'Empresa'), 'Rut Empresa': txt(obra, 'Rut Empresa'), 'Canal': txt(obra, 'Canal'), 'Vendedor': txt(obra, 'Vendedor'),
+          'Próximos Pasos': pasos.trim(), 'Contacto': contacto.trim(), 'Les Vendemos?': compran,
+          'Dirección': dir.trim(), 'Comuna': lugar.comuna, 'Región': lugar.region,
+        };
+        const r = await postApi<Obra>({ action: 'createCuenta', data });
+        if (r.status !== 'success' || !r.data) throw new Error(mensajeServidor(r.message));
+        onCuenta(r.data);
+      }
+      setPasos(''); setAbierto(false);
+      avisar('Gestión con la casa matriz registrada.');
+    } catch (e) {
+      avisar(e instanceof Error ? e.message : 'No se pudo guardar.', true);
+    }
+    setGuardando(false);
+  };
+
+  return (
+    <div className="q">
+      <p className="q-title">Casa matriz de {txt(obra, 'Empresa') || 'la constructora'}</p>
+      {cuenta ? (
+        <>
+          <p className="q-help">{[txt(cuenta, 'Dirección'), txt(cuenta, 'Comuna')].filter(Boolean).join(', ') || 'Sin dirección registrada.'}</p>
+          {txt(cuenta, 'Contacto') && <p className="cm-dato"><b>Contacto:</b> {txt(cuenta, 'Contacto')}</p>}
+          <p className="cm-dato"><b>Última gestión:</b> {txt(cuenta, 'Próximos Pasos')
+            ? <>{txt(cuenta, 'Próximos Pasos')} <span className={`fresh ${claseDias(d)}`}>{textoDias(d)}</span></>
+            : 'ninguna todavía.'}</p>
+        </>
+      ) : (
+        <p className="q-help">Esta constructora no tiene casa matriz en el radar. Si gestionaste algo con su oficina central, regístralo aquí y quedará creada.</p>
+      )}
+      {!abierto ? (
+        <button type="button" className="btn btn-ghost btn-small" onClick={() => setAbierto(true)}>Registrar gestión con la casa matriz</button>
+      ) : (
+        <div className="cm-form">
+          <label className="field"><span>¿Qué hiciste con la casa matriz? <small>reunión, llamada, cotización…</small></span>
+            <textarea className="textarea" value={pasos} autoFocus placeholder="Ej.: Reunión con adquisiciones; enviar lista de precios el lunes"
+              onChange={e => setPasos(e.target.value)} /></label>
+          <label className="field"><span>Contacto <small>nombre, cargo, teléfono o correo</small></span>
+            <textarea className="textarea" value={contacto} onChange={e => setContacto(e.target.value)} /></label>
+          <div className="field"><span>¿Nos compran?</span>
+            <Chips etiqueta="¿Nos compran? (casa matriz)" opciones={['Sí', 'No']} valor={compran} onCambio={setCompran} /></div>
+          {!cuenta && <>
+            <label className="field"><span>Dirección de la casa matriz <small>opcional</small></span>
+              <input className="input" value={dir} placeholder="Calle y número" onChange={e => setDir(e.target.value)} /></label>
+            <label className="field" htmlFor="cm-comuna"><span>Comuna <small>opcional</small></span></label>
+            <CampoComuna id="cm-comuna" comuna="" onElegir={(c, r) => setLugar({ comuna: c, region: r })} />
+          </>}
+          <div className="chips" style={{ marginTop: 12 }}>
+            <button type="button" className="btn btn-primary btn-small" onClick={guardar} disabled={guardando}>{guardando ? 'Guardando…' : 'Guardar gestión'}</button>
+            <button type="button" className="btn btn-ghost btn-small" onClick={() => { setAbierto(false); setPasos(''); }} disabled={guardando}>Cancelar</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function FichaObra({ usuario, universo, obra, cuenta, posicion, onVolver, onGuardada, onCuenta, avisar }: {
+  usuario: Usuario; universo: Universo; obra: Obra; cuenta: Obra | null; posicion: Posicion | null;
+  onVolver: () => void; onGuardada: (o: Obra) => void; onCuenta: (c: Obra) => void; avisar: (m: string, error?: boolean) => void;
 }) {
   const [datos, setDatos] = useState<Obra>(obra);
   const [guardando, setGuardando] = useState(false);
@@ -504,6 +584,7 @@ function FichaObra({ usuario, universo, obra, posicion, onVolver, onGuardada, av
             <textarea className="textarea" value={crudo(datos, 'Contacto')} onChange={e => set('Contacto', e.target.value)} />
           </label>
         </div>
+        {esObra && <CasaMatrizObra key={txt(cuenta, 'ID') + txt(cuenta, 'Última Actualización')} obra={obra} cuenta={cuenta} onCuenta={onCuenta} avisar={avisar} />}
         <details className="more">
           <summary>{esObra ? 'Datos de la obra' : matriz ? 'Datos de la casa matriz' : 'Datos del punto de venta'}</summary>
           <label className="field"><span>{esObra ? 'Nombre de la obra' : matriz ? 'Nombre' : 'Nombre del punto de venta'}</span>
@@ -562,7 +643,7 @@ function NuevaObra({ usuario, universo, obras, clientes, textoInicial, onVolver,
   const [autoNota, setAutoNota] = useState('');
   const set = (k: string, v: string) => setD(x => ({ ...x, [k]: v }));
   const asignables = usuario.rol === 'jefatura' ? vendedorOptions : [usuario.vendedor, ...(usuario.equipo || [])];
-  const [matriz, setMatriz] = useState(false);
+  const matriz = false; // las casas matrices ya no se agregan aquí: se registran desde la ficha de una obra
   const esObra = universo === 'obras' && !matriz;
   const canales = universo === 'feds' ? canalesFeds : matriz ? canalesConstructora : canalesObras;
   const arriba = useRef<HTMLDivElement>(null);
@@ -630,7 +711,7 @@ function NuevaObra({ usuario, universo, obras, clientes, textoInicial, onVolver,
         {usuario.rol === 'jefatura' && <span className="code">{txt(creada, 'ID')}</span>}
         <p style={{ color: 'var(--muted)' }}>{txt(creada, 'Obra / PDV')}, {txt(creada, 'Empresa')}</p>
         <div className="chips" style={{ justifyContent: 'center', marginTop: 16 }}>
-          <button className="btn btn-primary" onClick={() => { setCreada(null); setPaso(1); setMatriz(false); setD({ ...nuevaVacia(), 'Vendedor': usuario.rol === 'jefatura' ? '' : usuario.vendedor }); setComunaTexto(''); setAutoNota(''); }}>Agregar otra</button>
+          <button className="btn btn-primary" onClick={() => { setCreada(null); setPaso(1); setD({ ...nuevaVacia(), 'Vendedor': usuario.rol === 'jefatura' ? '' : usuario.vendedor }); setComunaTexto(''); setAutoNota(''); }}>Agregar otra</button>
           <button className="btn btn-ghost" onClick={onVolver}>{universo === 'obras' ? 'Volver a las obras' : 'Volver a los FEDS'}</button>
         </div>
       </div>
@@ -657,16 +738,6 @@ function NuevaObra({ usuario, universo, obras, clientes, textoInicial, onVolver,
               onTexto={v => set('Empresa', v)} onElegir={o => elegirEmpresa(o.label)} opciones={sugerenciasEmpresa} />
             {autoNota && <p className="auto-note">{autoNota}</p>}
           </div>
-          {universo === 'obras' && (
-            <div className="q">
-              <p className="q-title">¿Qué vas a agregar?</p>
-              <div className="chips" role="group" aria-label="Qué vas a agregar">
-                <button type="button" className="chip" aria-pressed={!matriz} onClick={() => { setMatriz(false); if (normalizar(d['Obra / PDV']) === normalizar(CASA_MATRIZ)) set('Obra / PDV', ''); }}>Una obra</button>
-                <button type="button" className="chip" aria-pressed={matriz} onClick={() => { setMatriz(true); setD(x => ({ ...x, 'Obra / PDV': x['Obra / PDV'].trim() ? x['Obra / PDV'] : CASA_MATRIZ, 'Canal': canalesConstructora.includes(x['Canal']) ? x['Canal'] : '' })); }}>Casa matriz</button>
-              </div>
-              {matriz && <p className="auto-note">La casa matriz queda en el radar con su dirección y contacto, pero no se cuenta como obra.</p>}
-            </div>
-          )}
           <div className="q">
             <p className="q-title">¿Qué tipo de cliente es?</p>
             <Chips etiqueta="Canal" opciones={canales} valor={d['Canal']} onCambio={v => set('Canal', v)} />
@@ -777,7 +848,7 @@ function ElegirRadar({ usuario, cuenta, cargando, onElegir }: {
             <span className="universo-t">{o.t}</span>
             <span className="universo-d">{o.d}</span>
             <span className="universo-n">{cargando ? 'Cargando…' : o.u === 'obras'
-              ? `${cuenta.obras} obras y ${cuenta.matriz} casas matrices ${propio ? 'en tu cartera' : 'en total'}`
+              ? `${cuenta.obras} obras ${propio ? 'en tu cartera' : 'en total'}${cuenta.matriz ? ` · ${cuenta.matriz} casas matrices con gestión` : ''}`
               : `${cuenta.feds} ${propio ? 'en tu cartera' : 'en total'}`}</span>
           </button>
         ))}
@@ -792,17 +863,35 @@ function Radar({ usuario }: { usuario: Usuario }) {
   const comparte = usuario.rol !== 'jefatura';
   const ubic = useUbicacion(comparte);
   const [obras, setObras] = useState<Obra[]>([]);
+  const [cuentasApi, setCuentasApi] = useState<Obra[]>([]);
   const [clientes, setClientes] = useState<Cliente[]>([]);
   const [cargando, setCargando] = useState(true);
   const [error, setError] = useState('');
   const [universo, setUniverso] = useState<Universo | null>(null);
   const [vista, setVista] = useState<{ tipo: 'lista' } | { tipo: 'obra'; id: string } | { tipo: 'nueva'; texto: string }>({ tipo: 'lista' });
-  const delUniverso = useMemo(() => universo ? obras.filter(o => universoObra(o) === universo) : [], [obras, universo]);
+  // Las casas matrices de constructoras no son obras: no van en listas, mapa ni contadores.
+  // Vienen de la hoja Cuentas (y, por si alguna quedó en Carteras, también de ahí).
+  const cuentas = useMemo(() => {
+    const m = new Map<string, Obra>();
+    obras.filter(casaMatriz).forEach(c => m.set(txt(c, 'ID'), c));
+    cuentasApi.forEach(c => m.set(txt(c, 'ID'), c));
+    return [...m.values()];
+  }, [obras, cuentasApi]);
+  const cuentaPorCliente = useMemo(() => {
+    const m = new Map<string, Obra>();
+    cuentas.forEach(c => clavesCliente(txt(c, 'Rut Empresa'), txt(c, 'Empresa')).forEach(k => { if (!m.has(k)) m.set(k, c); }));
+    return m;
+  }, [cuentas]);
+  const cuentaDe = (o: Obra) => {
+    for (const k of clavesCliente(txt(o, 'Rut Empresa'), txt(o, 'Empresa'))) { const c = cuentaPorCliente.get(k); if (c) return c; }
+    return null;
+  };
+  const delUniverso = useMemo(() => universo ? obras.filter(o => !casaMatriz(o) && universoObra(o) === universo) : [], [obras, universo]);
   const cuenta = useMemo(() => {
-    const c = { obras: 0, feds: 0, matriz: 0 };
-    for (const o of obras) { if (casaMatriz(o)) c.matriz++; else c[universoObra(o)]++; }
+    const c = { obras: 0, feds: 0, matriz: cuentas.filter(conGestion).length };
+    for (const o of obras) if (!casaMatriz(o)) c[universoObra(o)]++;
     return c;
-  }, [obras]);
+  }, [obras, cuentas]);
   const [toast, setToast] = useState<{ m: string; error?: boolean } | null>(null);
 
   useEffect(() => {
@@ -811,6 +900,8 @@ function Radar({ usuario }: { usuario: Usuario }) {
         const r = await postApi<Obra[]>({ action: 'getAllData' });
         if (r.status !== 'success') throw new Error(mensajeServidor(r.message));
         setObras(r.data || []);
+        // Las casas matrices llegan aparte; si el servidor aún no lo sabe hacer, se sigue sin ellas.
+        postApi<Obra[]>({ action: 'getCuentas' }).then(c => { if (c.status === 'success') setCuentasApi(c.data || []); }).catch(() => {});
       } catch (e) {
         setError(e instanceof Error ? `No se pudieron cargar las obras: ${e.message}` : 'No se pudieron cargar las obras.');
       }
@@ -835,12 +926,13 @@ function Radar({ usuario }: { usuario: Usuario }) {
         <ElegirRadar usuario={usuario} cuenta={cuenta} cargando={cargando} onElegir={u => { setUniverso(u); setVista({ tipo: 'lista' }); }} />
       )}
       {universo && vista.tipo === 'lista' && (
-        <MisObras usuario={usuario} universo={universo} obras={delUniverso} onUniverso={setUniverso} cargando={cargando} error={error} posicion={ubic.posicion}
+        <MisObras usuario={usuario} universo={universo} obras={delUniverso} cuentas={cuentas} onUniverso={setUniverso} cargando={cargando} error={error} posicion={ubic.posicion}
           onAbrir={o => setVista({ tipo: 'obra', id: txt(o, 'ID') })} onNueva={t => setVista({ tipo: 'nueva', texto: t })} />
       )}
       {universo && vista.tipo === 'obra' && obraAbierta && (
         <FichaObra universo={universo} key={txt(obraAbierta, 'ID') + txt(obraAbierta, 'Última Actualización')} usuario={usuario} obra={obraAbierta} avisar={avisar}
-          posicion={ubic.posicion}
+          posicion={ubic.posicion} cuenta={cuentaDe(obraAbierta)}
+          onCuenta={c => setCuentasApi(prev => [...prev.filter(x => txt(x, 'ID') !== txt(c, 'ID')), c])}
           onVolver={() => setVista({ tipo: 'lista' })}
           onGuardada={o => setObras(prev => prev.map(x => txt(x, 'ID') === txt(o, 'ID') ? o : x))} />
       )}
