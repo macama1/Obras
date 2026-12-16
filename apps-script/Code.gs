@@ -190,10 +190,10 @@ function doPost(e) {
       case 'editObra':
         result = editObra(payload.id, payload.updates, usuario, payload.ubicacion);
         break;
-      case 'reportarUbicacion': // la app avisa dónde está el vendedor (mapa.gs)
+      case 'reportarUbicacion': // ya no guarda nada; solo por compatibilidad (mapa.gs)
         result = reportarUbicacion(payload.ubicacion, usuario);
         break;
-      case 'getUbicaciones': // última posición de los vendedores, para jefatura (mapa.gs)
+      case 'getUbicaciones': // siempre vacío; solo por compatibilidad (mapa.gs)
         result = getUbicaciones(usuario);
         break;
       case 'createNewObra':
