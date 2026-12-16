@@ -7,25 +7,11 @@ import { grupoDe, nombreGrupo, colorGrupo, etapasCortas, type Grupo } from './da
 import { pedirPosicion, type Posicion } from './ubicacion';
 
 type Obra = Record<string, unknown>;
-export interface UbicacionVendedor { vendedor: string; lat: number; lng: number; precision: number; fecha: string; origen: string; obra: string; }
 
 const txt = (o: Obra, k: string) => String(o?.[k] ?? '').trim();
 const num = (v: unknown) => { const n = Number(String(v ?? '').replace(',', '.')); return isFinite(n) && n !== 0 ? n : null; };
 const CHILE: L.LatLngBoundsExpression = [[-55.9, -75.8], [-17.4, -66.4]];
 const ORDEN_GRUPOS: Grupo[] = ['activa', 'no-iniciada', 'sin-info', 'detenida', 'terminada', 'no-aplica'];
-
-function haceCuanto(iso: string) {
-  const t = new Date(iso).getTime();
-  if (isNaN(t)) return '';
-  const min = Math.round((Date.now() - t) / 60000);
-  if (min < 1) return 'recién';
-  if (min < 60) return `hace ${min} min`;
-  const h = Math.round(min / 60);
-  if (h < 24) return `hace ${h} h`;
-  const d = Math.round(h / 24);
-  return d === 1 ? 'ayer' : `hace ${d} días`;
-}
-const iniciales = (n: string) => n.split(/\s+/).filter(Boolean).slice(0, 2).map(p => p[0]).join('').toUpperCase();
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, clase: string, texto?: string) {
   const e = document.createElement(tag);
@@ -34,14 +20,13 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, clase: string, texto?
   return e;
 }
 
-export default function Mapa({ obras, veVendedor, ubicaciones, miPosicion, onAbrir }: {
-  obras: Obra[]; veVendedor: boolean; ubicaciones: UbicacionVendedor[] | null;
+export default function Mapa({ obras, veVendedor, miPosicion, onAbrir }: {
+  obras: Obra[]; veVendedor: boolean;
   miPosicion: Posicion | null; onAbrir: (o: Obra) => void;
 }) {
   const caja = useRef<HTMLDivElement>(null);
   const mapa = useRef<L.Map | null>(null);
   const capaObras = useRef<L.MarkerClusterGroup | null>(null);
-  const capaVendedores = useRef<L.LayerGroup | null>(null);
   const capaYo = useRef<L.LayerGroup | null>(null);
   const encuadrado = useRef('');
   const [ocultos, setOcultos] = useState<Set<Grupo>>(new Set());
@@ -85,7 +70,6 @@ export default function Mapa({ obras, veVendedor, ubicaciones, miPosicion, onAbr
         return L.divIcon({ html: `<span>${n}</span>`, className: 'mk-cluster', iconSize: [tam, tam] });
       },
     }).addTo(m);
-    capaVendedores.current = L.layerGroup().addTo(m);
     capaYo.current = L.layerGroup().addTo(m);
     mapa.current = m;
     return () => { m.remove(); mapa.current = null; };
@@ -127,25 +111,6 @@ export default function Mapa({ obras, veVendedor, ubicaciones, miPosicion, onAbr
       m.fitBounds(L.latLngBounds(ubicadas.map(u => [u.lat, u.lng] as [number, number])), { padding: [30, 30], maxZoom: 15 });
     }
   }, [ubicadas, ocultos, obras.length, veVendedor]);
-
-  // Vendedores (jefatura y jefe zonal).
-  useEffect(() => {
-    const capa = capaVendedores.current;
-    if (!capa) return;
-    capa.clearLayers();
-    for (const u of ubicaciones || []) {
-      const lat = num(u.lat), lng = num(u.lng);
-      if (lat === null || lng === null) continue;
-      const horas = (Date.now() - new Date(u.fecha).getTime()) / 3600000;
-      const icono = L.divIcon({
-        html: `<span>${iniciales(u.vendedor)}</span>`, className: `mk-vend${horas > 4 ? ' viejo' : ''}`, iconSize: [36, 36],
-      });
-      const detalle = haceCuanto(u.fecha);
-      L.marker([lat, lng], { icon: icono, zIndexOffset: 1000, keyboard: true, title: u.vendedor })
-        .bindTooltip(`<strong>${u.vendedor.replace(/</g, '&lt;')}</strong><br>${detalle.replace(/</g, '&lt;')}`, { direction: 'top', offset: [0, -16] })
-        .addTo(capa);
-    }
-  }, [ubicaciones]);
 
   // Mi posición.
   useEffect(() => {
@@ -205,7 +170,6 @@ export default function Mapa({ obras, veVendedor, ubicaciones, miPosicion, onAbr
       <p className="mapa-nota">
         {ubicadas.length} en el mapa
         {sinUbicar > 0 && <> · {sinUbicar} aún sin ubicar (se ubican solas cada hora a partir de su dirección)</>}
-        {ubicaciones && ubicaciones.length > 0 && <> · <span className="mk-vend-mini">AP</span> = vendedor, última vez que abrió el radar</>}
       </p>
       {avisoYo && <p className="notice">{avisoYo}</p>}
       {cercanas.length > 0 && (

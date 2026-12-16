@@ -8,7 +8,6 @@ import {
   etapasObra, etapasCortas, estadosEspeciales, universoDe, nombreUniverso, esCasaMatriz, clavesCliente, type Universo,
 } from './datos';
 import { useUbicacion, pedirPosicion, distanciaMetros, type Posicion } from './ubicacion';
-import type { UbicacionVendedor } from './Mapa';
 import './radar.css';
 
 // El mapa se carga solo cuando alguien lo abre (Leaflet pesa ~150 kB).
@@ -193,8 +192,6 @@ function MisObras({ usuario, universo, obras, cuentas, cargando, error, posicion
   const [orden, setOrden] = useState<'pendientes' | 'recientes'>('pendientes');
   const [limite, setLimite] = useState(40);
   const [modo, setModo] = useState<'lista' | 'mapa'>(() => { try { return localStorage.getItem('radar-modo') === 'mapa' ? 'mapa' : 'lista'; } catch { return 'lista'; } });
-  const [ubicaciones, setUbicaciones] = useState<UbicacionVendedor[] | null>(null);
-  const [verVendedores, setVerVendedores] = useState(true);
   const veVarias = usuario.rol !== 'vendedor';
   const cambiarModo = (m: 'lista' | 'mapa') => { setModo(m); try { localStorage.setItem('radar-modo', m); } catch { /* sin almacenamiento */ } };
 
@@ -205,17 +202,6 @@ function MisObras({ usuario, universo, obras, cuentas, cargando, error, posicion
     return c;
   }, [obras, veVarias]);
   const vendedores = useMemo(() => [...conteo.keys()].sort(), [conteo]);
-
-  // Jefatura y jefes zonales ven dónde está cada vendedor (se actualiza cada 2 minutos con el mapa abierto).
-  useEffect(() => {
-    if (!veVarias || modo !== 'mapa') return;
-    let vivo = true;
-    const cargar = () => postApi<UbicacionVendedor[]>({ action: 'getUbicaciones' })
-      .then(r => { if (vivo && r.status === 'success') setUbicaciones(r.data || []); }).catch(() => {});
-    cargar();
-    const t = setInterval(cargar, 120000);
-    return () => { vivo = false; clearInterval(t); };
-  }, [veVarias, modo]);
 
   const lista = useMemo(() => {
     const q = normalizar(busqueda);
@@ -277,9 +263,6 @@ function MisObras({ usuario, universo, obras, cuentas, cargando, error, posicion
           <button className="chip chip-sm" aria-pressed={orden === 'pendientes'} onClick={() => setOrden('pendientes')}>Más atrasadas primero</button>
           <button className="chip chip-sm" aria-pressed={orden === 'recientes'} onClick={() => setOrden('recientes')}>Recién actualizadas</button>
         </>}
-        {modo === 'mapa' && veVarias && (
-          <button className="chip chip-sm" aria-pressed={verVendedores} onClick={() => setVerVendedores(v => !v)}>Mostrar vendedores</button>
-        )}
       </div>
       {veVarias && vendedores.length > 1 && (
         <div className="rc-filters">
@@ -304,8 +287,7 @@ function MisObras({ usuario, universo, obras, cuentas, cargando, error, posicion
 
       {!cargando && !error && modo === 'mapa' && (
         <Suspense fallback={<div className="loading">Cargando mapa…</div>}>
-          <Mapa obras={lista} veVendedor={veVarias} onAbrir={onAbrir} miPosicion={posicion}
-            ubicaciones={veVarias && verVendedores ? (ubicaciones || []).filter(u => !vendedor || normalizar(u.vendedor) === normalizar(vendedor)) : null} />
+          <Mapa obras={lista} veVendedor={veVarias} onAbrir={onAbrir} miPosicion={posicion} />
         </Suspense>
       )}
 
@@ -859,9 +841,8 @@ function ElegirRadar({ usuario, cuenta, cargando, onElegir }: {
 
 // ---------- Radar: estado compartido entre pantallas ----------
 function Radar({ usuario }: { usuario: Usuario }) {
-  // Jefatura no comparte su ubicación; vendedores y jefes zonales sí, después de leer el aviso.
-  const comparte = usuario.rol !== 'jefatura';
-  const ubic = useUbicacion(comparte);
+  // Cada persona ve solo su propio punto en el mapa; la ubicación no sale del teléfono.
+  const ubic = useUbicacion();
   const [obras, setObras] = useState<Obra[]>([]);
   const [cuentasApi, setCuentasApi] = useState<Obra[]>([]);
   const [clientes, setClientes] = useState<Cliente[]>([]);
@@ -916,9 +897,9 @@ function Radar({ usuario }: { usuario: Usuario }) {
 
   return (
     <>
-      {comparte && !ubic.aceptado && (
+      {!ubic.aceptado && (
         <div className="aviso-ubic" role="region" aria-label="Aviso de ubicación">
-          <p><strong>El radar usa tu ubicación</strong> para geolocalizarte en el mapa.</p>
+          <p><strong>El radar usa tu ubicación</strong> solo para mostrarte dónde estás en el mapa. Se queda en tu teléfono: no se guarda y nadie más la ve.</p>
           <button className="btn btn-dark btn-small" onClick={ubic.aceptar}>Entendido, activar</button>
         </div>
       )}

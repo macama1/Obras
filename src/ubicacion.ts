@@ -1,19 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
-import { postApi } from './api';
+import { useEffect, useState } from 'react';
 
-// Ubicación del vendedor mientras usa la app.
-// - Solo se comparte después de que la persona lee el aviso y acepta el permiso del navegador.
-// - Solo en horario laboral (lunes a sábado, 8:00 a 20:00, hora del teléfono).
-// - Solo con la app abierta y visible: una página web no puede seguir a nadie en segundo plano.
-// - Se envía al radar como máximo cada 5 minutos si se movió más de 150 m, o cada 15 minutos.
+// Ubicación de quien usa la app, solo para ubicarse en el mapa y ver distancias.
+// - Se queda en el teléfono: NO se envía al servidor, no se guarda y nadie más la ve.
+// - Solo después de que la persona lee el aviso y acepta el permiso del navegador.
+// - Solo con la app abierta y visible.
 
 export interface Posicion { lat: number; lng: number; precision: number; hora: number; }
 
-const CLAVE_AVISO = 'radar-aviso-ubicacion-v1';
+const CLAVE_AVISO = 'radar-aviso-ubicacion-v2';
 const leerAviso = () => { try { return localStorage.getItem(CLAVE_AVISO) === 'ok'; } catch { return false; } };
 const guardarAviso = () => { try { localStorage.setItem(CLAVE_AVISO, 'ok'); } catch { /* sin almacenamiento */ } };
-
-export const enHorarioLaboral = (d = new Date()) => d.getDay() >= 1 && d.getDay() <= 6 && d.getHours() >= 8 && d.getHours() < 20;
 
 export function distanciaMetros(a: { lat: number; lng: number }, b: { lat: number; lng: number }) {
   const R = 6371000, rad = Math.PI / 180;
@@ -37,29 +33,19 @@ export function pedirPosicion(timeoutMs = 10000): Promise<Posicion> {
   });
 }
 
-export function useUbicacion(comparte: boolean) {
+export function useUbicacion() {
   const [aceptado, setAceptado] = useState(leerAviso);
   const [posicion, setPosicion] = useState<Posicion | null>(null);
   const [error, setError] = useState('');
-  const ultimoEnvio = useRef<Posicion | null>(null);
 
   useEffect(() => {
-    if (!comparte || !aceptado || !('geolocation' in navigator)) return;
+    if (!aceptado || !('geolocation' in navigator)) return;
     let watch: number | null = null;
 
-    const enviar = (p: Posicion) => {
-      if (!enHorarioLaboral()) return;
-      const u = ultimoEnvio.current;
-      const pasaron = u ? p.hora - u.hora : Infinity;
-      const movio = u ? distanciaMetros(u, p) : Infinity;
-      if (pasaron < 5 * 60000 || (movio < 150 && pasaron < 15 * 60000)) return;
-      ultimoEnvio.current = p;
-      postApi({ action: 'reportarUbicacion', ubicacion: { lat: p.lat, lng: p.lng, precision: p.precision } }).catch(() => {});
-    };
     const iniciar = () => {
       if (watch !== null || document.visibilityState !== 'visible') return;
       watch = navigator.geolocation.watchPosition(
-        g => { const p = aPosicion(g); setPosicion(p); setError(''); enviar(p); },
+        g => { setPosicion(aPosicion(g)); setError(''); },
         e => { if (e.code === e.PERMISSION_DENIED) setError('Sin permiso de ubicación.'); },
         { enableHighAccuracy: true, maximumAge: 60000, timeout: 30000 });
     };
@@ -69,7 +55,7 @@ export function useUbicacion(comparte: boolean) {
     iniciar();
     document.addEventListener('visibilitychange', alCambiarVisibilidad);
     return () => { detener(); document.removeEventListener('visibilitychange', alCambiarVisibilidad); };
-  }, [comparte, aceptado]);
+  }, [aceptado]);
 
   const aceptar = () => { guardarAviso(); setAceptado(true); };
   return { aceptado, aceptar, posicion, error };

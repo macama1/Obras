@@ -2,12 +2,12 @@
 // MAPA DEL RADAR
 // - Ubica cada obra en el mapa (columnas Latitud, Longitud y "Ubicación en mapa" de Carteras).
 //   Lo hace solo: al crear una obra, al cambiarle la dirección y cada hora para las que falten.
-// - Guarda dónde está cada vendedor mientras usa la app (hoja "Ubicaciones", una fila por vendedor)
-//   (las visitas ya no guardan GPS ni distancia a la obra).
+// - No guarda la ubicación de las personas (se eliminó por privacidad): cada vendedor ve
+//   su propio punto en el mapa, pero esa posición no sale de su teléfono.
+//   Las visitas tampoco guardan GPS ni distancia a la obra.
 //
 // Para empezar: en el editor elige prepararMapa y presiona Ejecutar (una sola vez).
 // =====================================================================
-const NOMBRE_HOJA_UBICACIONES = 'Ubicaciones';
 const COLUMNAS_MAPA = ['Latitud', 'Longitud', 'Ubicación en mapa'];
 // Valores de "Ubicación en mapa":
 const UBIC_DIRECCION = 'Dirección';        // encontrada por la dirección
@@ -15,12 +15,11 @@ const UBIC_COMUNA = 'Comuna (aprox.)';     // la dirección no se encontró: cen
 const UBIC_GPS = 'GPS en obra';            // el vendedor la marcó estando en la obra
 const UBIC_NO = 'No encontrada';
 
-// Ejecutar UNA vez: agrega las columnas, crea la hoja Ubicaciones, programa la tarea
+// Ejecutar UNA vez: agrega las columnas, programa la tarea
 // de cada hora y ubica el primer grupo de obras.
 function prepararMapa() {
   const libro = SpreadsheetApp.openById(ID_HOJA_CONSOLIDADO);
   columnasMapa_(hojaCarteras_(libro));
-  hojaUbicaciones_();
   prepararRegistroConGps_(libro.getSheetByName(NOMBRE_HOJA_REGISTRO));
   const yaProgramada = ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'ubicarObrasPendientes');
   if (!yaProgramada) ScriptApp.newTrigger('ubicarObrasPendientes').timeBased().everyHours(1).create();
@@ -161,65 +160,15 @@ function columnasMapa_(hoja) {
 
 // ---------- Ubicación de los vendedores ----------
 
-// Acepta solo coordenadas razonables (Chile continental e insular) y precisión menor a 5 km.
-function ubicacionValida_(u) {
-  if (!u) return null;
-  const lat = Number(u.lat), lng = Number(u.lng), precision = Math.round(Number(u.precision) || 0);
-  if (!isFinite(lat) || !isFinite(lng) || lat > -17 || lat < -56.5 || lng > -66 || lng < -110) return null;
-  if (precision > 5000) return null;
-  return { lat: redondear_(lat), lng: redondear_(lng), precision: precision };
-}
-
-// La app lo llama mientras el vendedor la usa (como máximo cada pocos minutos).
+// Ya no se guarda la ubicación de las personas: la app solo la usa en el propio teléfono.
+// Se deja la función para que una versión antigua de la app, si alguien la tiene abierta, no falle.
 function reportarUbicacion(ubicacion, usuario) {
-  if (!usuario) throw new Error('NO_AUTORIZADO: inicia sesión para compartir tu ubicación.');
-  const u = ubicacionValida_(ubicacion);
-  if (!u) return { guardada: false };
-  const lock = LockService.getScriptLock();
-  lock.waitLock(10000);
-  try {
-    guardarUbicacion_(usuario, u, 'App', '');
-  } finally {
-    lock.releaseLock();
-  }
-  return { guardada: true };
+  return { guardada: false };
 }
 
-// Una fila por persona con su última posición conocida. Quien la llama ya tiene el lock.
-function guardarUbicacion_(usuario, u, origen, obra) {
-  const hoja = hojaUbicaciones_();
-  const fila = [usuario.correo, usuario.vendedor, u.lat, u.lng, u.precision, new Date(), origen, obra || ''];
-  const correos = hoja.getLastRow() > 1 ? hoja.getRange(2, 1, hoja.getLastRow() - 1, 1).getValues().flat().map(c => String(c).toLowerCase()) : [];
-  const i = correos.indexOf(String(usuario.correo).toLowerCase());
-  if (i === -1) hoja.appendRow(fila);
-  else hoja.getRange(i + 2, 1, 1, fila.length).setValues([fila]);
-}
-
-// Jefatura ve a todos; un jefe zonal, a su equipo; un vendedor, solo a sí mismo.
+// Nadie ve la ubicación de otras personas. Se deja la función (vacía) para versiones antiguas de la app.
 function getUbicaciones(usuario) {
-  // Siempre con login, aunque EXIGIR_LOGIN siga en false: la ubicación de las personas no es pública.
-  if (!usuario) throw new Error('NO_AUTORIZADO: inicia sesión para ver el mapa de vendedores.');
-  const hoja = hojaUbicaciones_();
-  if (hoja.getLastRow() < 2) return [];
-  return hoja.getRange(2, 1, hoja.getLastRow() - 1, 8).getValues()
-    .filter(f => f[0] && (esJefatura_(usuario) || estaEnAlcance_(f[1], usuario)))
-    .map(f => ({
-      vendedor: f[1], lat: f[2], lng: f[3], precision: f[4],
-      fecha: f[5] instanceof Date ? f[5].toISOString() : String(f[5]),
-      origen: f[6], obra: f[7],
-    }));
-}
-
-function hojaUbicaciones_() {
-  const libro = SpreadsheetApp.openById(ID_HOJA_CONSOLIDADO);
-  let hoja = libro.getSheetByName(NOMBRE_HOJA_UBICACIONES);
-  if (!hoja) {
-    hoja = libro.insertSheet(NOMBRE_HOJA_UBICACIONES);
-    hoja.getRange(1, 1, 1, 8).setValues([['Correo', 'Vendedor', 'Latitud', 'Longitud', 'Precisión (m)', 'Fecha', 'Origen', 'Obra']])
-      .setFontWeight('bold');
-    hoja.setFrozenRows(1);
-  }
-  return hoja;
+  return [];
 }
 
 // Agrega a "Registro de Visitas" las columnas de ubicación, si aún no están.

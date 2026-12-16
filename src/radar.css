@@ -276,11 +276,6 @@ details.more[open] summary::before { content: '−'; }
 .mapa-nota { font-size: 13px; color: var(--muted); margin: 8px 2px; }
 .mk-cluster { background: rgba(31,35,38,.88); color: #fff; border: 3px solid var(--amber); border-radius: 50%;
   display: flex !important; align-items: center; justify-content: center; font-weight: 700; font-size: 13px; box-shadow: 0 1px 4px rgba(0,0,0,.3); }
-.mk-vend { background: var(--ink); color: #fff; border: 3px solid #2f6db3; border-radius: 50%; display: flex !important;
-  align-items: center; justify-content: center; font-weight: 700; font-size: 12px; box-shadow: 0 2px 6px rgba(0,0,0,.35); }
-.mk-vend.viejo { background: #8a979c; border-color: #c4cbc8; }
-.mk-vend-mini { display: inline-flex; width: 20px; height: 20px; border-radius: 50%; background: var(--ink); color: #fff; border: 2px solid #2f6db3;
-  font-size: 9px; font-weight: 700; align-items: center; justify-content: center; vertical-align: middle; }
 .mk-pop { font-family: var(--font); font-size: 14px; display: grid; gap: 3px; }
 .mk-pop-t { font-family: var(--font-cond); font-size: 18px; line-height: 1.1; }
 .mk-pop-e { color: var(--ink); }
