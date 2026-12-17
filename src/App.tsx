@@ -12,6 +12,7 @@ import './radar.css';
 
 // El mapa se carga solo cuando alguien lo abre (Leaflet pesa ~150 kB).
 const Mapa = lazy(() => import('./Mapa'));
+const tieneCoords = (o: Obra) => ['Latitud', 'Longitud'].every(k => { const n = Number(String(o[k] ?? '').replace(',', '.')); return isFinite(n) && n !== 0; });
 
 // ---------- Tipos y utilidades ----------
 type Obra = Record<string, unknown>;
@@ -199,11 +200,13 @@ function MisObras({ usuario, universo, obras, cuentas, cargando, error, posicion
   const [busqueda, setBusqueda] = useState('');
   const [vendedor, setVendedor] = useState('');
   const [region, setRegion] = useState('');
+  const [foco, setFoco] = useState<{ id: string; n: number } | null>(null);
   const [orden, setOrden] = useState<'pendientes' | 'recientes'>('pendientes');
   const [limite, setLimite] = useState(40);
   const [modo, setModo] = useState<'lista' | 'mapa'>(() => { try { return localStorage.getItem('radar-modo') === 'mapa' ? 'mapa' : 'lista'; } catch { return 'lista'; } });
   const veVarias = usuario.rol !== 'vendedor';
   const cambiarModo = (m: 'lista' | 'mapa') => { setModo(m); try { localStorage.setItem('radar-modo', m); } catch { /* sin almacenamiento */ } };
+  const verEnMapa = (o: Obra) => { setFoco({ id: txt(o, 'ID'), n: Date.now() }); cambiarModo('mapa'); };
 
   // Filtro por región: solo jefatura. Las regiones van de norte a sur; las que no calzan, al final.
   const esJefatura = usuario.rol === 'jefatura';
@@ -323,7 +326,7 @@ function MisObras({ usuario, universo, obras, cuentas, cargando, error, posicion
 
       {!cargando && !error && modo === 'mapa' && (
         <Suspense fallback={<div className="loading">Cargando mapa…</div>}>
-          <Mapa obras={lista} veVendedor={veVarias} onAbrir={onAbrir} miPosicion={posicion} />
+          <Mapa obras={lista} veVendedor={veVarias} onAbrir={onAbrir} miPosicion={posicion} foco={foco} />
         </Suspense>
       )}
 
@@ -340,8 +343,10 @@ function MisObras({ usuario, universo, obras, cuentas, cargando, error, posicion
             <>
               {lista.slice(0, limite).map(o => {
                 const d = diasDesde(o['Última Actualización']);
+                const enMapa = tieneCoords(o);
                 return (
-                  <button key={txt(o, 'ID')} className="rc-row" onClick={() => onAbrir(o)}>
+                  <div key={txt(o, 'ID')} className={`rc-row-wrap${enMapa ? ' con-mapa' : ''}`}>
+                  <button className="rc-row" onClick={() => onAbrir(o)}>
                     <span>
                       <span className="rc-row-name">{txt(o, 'Obra / PDV') || 'Sin nombre'}</span><br />
                       <span className="rc-row-company">{txt(o, 'Empresa')}</span>
@@ -355,6 +360,13 @@ function MisObras({ usuario, universo, obras, cuentas, cargando, error, posicion
                         : txt(o, 'Canal') && <span className="track-tag canal">{txt(o, 'Canal')}</span>}
                     </span>
                   </button>
+                  {enMapa && (
+                    <button type="button" className="rc-row-mapa" onClick={() => verEnMapa(o)} aria-label={`Ver ${txt(o, 'Obra / PDV') || 'obra'} en el mapa`}>
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true"><path d="M12 22s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12z" /><circle cx="12" cy="10" r="2.5" /></svg>
+                      Mapa
+                    </button>
+                  )}
+                  </div>
                 );
               })}
               {lista.length > limite && (
