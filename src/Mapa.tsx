@@ -13,6 +13,23 @@ const num = (v: unknown) => { const n = Number(String(v ?? '').replace(',', '.')
 const CHILE: L.LatLngBoundsExpression = [[-55.9, -75.8], [-17.4, -66.4]];
 const ORDEN_GRUPOS: Grupo[] = ['activa', 'no-iniciada', 'sin-info', 'detenida', 'terminada', 'no-aplica'];
 
+// Enlaces para navegar a la obra. Si la ubicación es aproximada (centro de la comuna) y hay dirección,
+// se navega por la dirección; si no, por las coordenadas.
+function enlacesRuta(o: Obra) {
+  const lat = num(o['Latitud']), lng = num(o['Longitud']);
+  const aprox = txt(o, 'Ubicación en mapa').startsWith('Comuna');
+  const dir = [txt(o, 'Dirección'), txt(o, 'Comuna'), 'Chile'].filter(Boolean).join(', ');
+  const usarDireccion = (aprox || lat === null || lng === null) && txt(o, 'Dirección');
+  if (usarDireccion) {
+    const q = encodeURIComponent(dir);
+    return { google: `https://www.google.com/maps/dir/?api=1&destination=${q}`, waze: `https://waze.com/ul?q=${q}&navigate=yes` };
+  }
+  if (lat === null || lng === null) return null;
+  const ll = `${lat},${lng}`;
+  return { google: `https://www.google.com/maps/dir/?api=1&destination=${ll}`, waze: `https://waze.com/ul?ll=${ll}&navigate=yes` };
+}
+
+
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, clase: string, texto?: string) {
   const e = document.createElement(tag);
   e.className = clase;
@@ -20,15 +37,17 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, clase: string, texto?
   return e;
 }
 
-export default function Mapa({ obras, veVendedor, miPosicion, onAbrir }: {
+export default function Mapa({ obras, veVendedor, miPosicion, onAbrir, foco }: {
   obras: Obra[]; veVendedor: boolean;
   miPosicion: Posicion | null; onAbrir: (o: Obra) => void;
+  foco?: { id: string; n: number } | null; // obra a la que ir (desde la lista)
 }) {
   const caja = useRef<HTMLDivElement>(null);
   const mapa = useRef<L.Map | null>(null);
   const capaObras = useRef<L.MarkerClusterGroup | null>(null);
   const capaYo = useRef<L.LayerGroup | null>(null);
   const encuadrado = useRef('');
+  const focoHecho = useRef(0);
   const [ocultos, setOcultos] = useState<Set<Grupo>>(new Set());
   const [yo, setYo] = useState<Posicion | null>(miPosicion);
   const [buscandoYo, setBuscandoYo] = useState(false);
@@ -80,7 +99,9 @@ export default function Mapa({ obras, veVendedor, miPosicion, onAbrir }: {
     const capa = capaObras.current, m = mapa.current;
     if (!capa || !m) return;
     capa.clearLayers();
-    const visibles = ubicadas.filter(u => !ocultos.has(u.g));
+    const idFoco = foco && foco.n !== focoHecho.current ? foco.id : '';
+    const visibles = ubicadas.filter(u => !ocultos.has(u.g) || (idFoco && txt(u.o, 'ID') === idFoco));
+    let marcaFoco: L.CircleMarker | null = null;
     const marcas = visibles.map(({ o, lat, lng, g, aprox }) => {
       const mk = L.circleMarker([lat, lng], {
         radius: 8, color: aprox ? colorGrupo[g] : '#ffffff', weight: aprox ? 2 : 2, dashArray: aprox ? '3 3' : undefined,
@@ -94,23 +115,43 @@ export default function Mapa({ obras, veVendedor, miPosicion, onAbrir }: {
         const linea = [etapasCortas[estado] || estado, txt(o, 'Comuna'), veVendedor ? txt(o, 'Vendedor') : ''].filter(Boolean).join(' · ');
         d.append(el('div', 'mk-pop-m', linea));
         if (aprox) d.append(el('div', 'mk-pop-a', 'Ubicación aproximada: centro de la comuna'));
+        const acciones = el('div', 'mk-pop-acc');
         const b = el('button', 'btn btn-dark btn-small', 'Abrir ficha');
         b.type = 'button';
         b.addEventListener('click', () => abrir.current(o));
-        d.append(b);
+        acciones.append(b);
+        const ruta = enlacesRuta(o);
+        if (ruta) {
+          for (const [nombre, url] of [['Google Maps', ruta.google], ['Waze', ruta.waze]]) {
+            const a = el('a', 'btn btn-small btn-ruta', nombre);
+            a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+            acciones.append(a);
+          }
+        }
+        d.append(acciones);
         return d;
-      }, { closeButton: true, minWidth: 220 });
+      }, { closeButton: true, minWidth: 240 });
+      if (idFoco && txt(o, 'ID') === idFoco) marcaFoco = mk;
       return mk;
     });
     capa.addLayers(marcas);
 
-    // Encuadrar cuando cambia el conjunto de obras (no al ocultar etapas).
+    // Ir a la obra elegida en la lista; si no, encuadrar cuando cambia el conjunto de obras.
     const firma = `${obras.length}|${ubicadas.length}`;
-    if (encuadrado.current !== firma && ubicadas.length) {
+    const mf = marcaFoco as L.CircleMarker | null;
+    if (foco && idFoco) {
+      focoHecho.current = foco.n;
+      encuadrado.current = firma;
+      if (mf) {
+        m.setView(mf.getLatLng(), 16);
+        capa.zoomToShowLayer(mf, () => mf.openPopup());
+        caja.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    } else if (encuadrado.current !== firma && ubicadas.length) {
       encuadrado.current = firma;
       m.fitBounds(L.latLngBounds(ubicadas.map(u => [u.lat, u.lng] as [number, number])), { padding: [30, 30], maxZoom: 15 });
     }
-  }, [ubicadas, ocultos, obras.length, veVendedor]);
+  }, [ubicadas, ocultos, obras.length, veVendedor, foco]);
 
   // Mi posición.
   useEffect(() => {
