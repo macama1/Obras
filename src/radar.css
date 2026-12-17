@@ -107,6 +107,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .chip:hover { border-color: var(--ink); }
 .chip[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; }
 .chip-sm { min-height: 32px; padding: 4px 12px; font-size: 14px; }
+.rc-select { min-height: 36px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); font-size: 15px; max-width: 100%; }
 
 /* ---------- Lista de obras ---------- */
 .rc-list { background: var(--paper); border-radius: var(--radius); border: 1px solid var(--line); overflow: hidden; }

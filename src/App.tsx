@@ -4,7 +4,7 @@ import { auth } from './firebase';
 import { postApi, mensajeServidor } from './api';
 import Login from './Login';
 import {
-  canalesObras, canalesFeds, canalesConstructora, vendedorOptions, tipoConstruccionOptions, normalizar, todasLasComunas, regionDeComuna,
+  canalesObras, canalesFeds, canalesConstructora, vendedorOptions, tipoConstruccionOptions, normalizar, todasLasComunas, regionDeComuna, regionesYComunas,
   etapasObra, etapasCortas, estadosEspeciales, universoDe, nombreUniverso, esCasaMatriz, clavesCliente, type Universo,
 } from './datos';
 import { useUbicacion, pedirPosicion, distanciaMetros, type Posicion } from './ubicacion';
@@ -182,6 +182,15 @@ function ResumenVendedor({ nombre, obras, universo, matrices = 0 }: { nombre: st
   );
 }
 
+// Región de una obra con el nombre oficial (acepta variantes como "Santiago" o "Arica").
+const REGIONES = regionesYComunas.map(r => r.region);
+const SIN_REGION = '__sin_region__';
+function regionDe(o: Obra) {
+  const v = normalizar(txt(o, 'Región'));
+  if (!v) return '';
+  return REGIONES.find(r => { const n = normalizar(r); return n === v || n.includes(v) || v.includes(n); }) || txt(o, 'Región').trim();
+}
+
 function MisObras({ usuario, universo, obras, cuentas, cargando, error, posicion, onAbrir, onNueva, onUniverso }: {
   usuario: Usuario; universo: Universo; obras: Obra[]; cuentas: Obra[]; cargando: boolean; error: string; posicion: Posicion | null;
   onAbrir: (o: Obra) => void; onNueva: (texto: string) => void; onUniverso: (u: Universo | null) => void;
@@ -189,23 +198,38 @@ function MisObras({ usuario, universo, obras, cuentas, cargando, error, posicion
   const esObras = universo === 'obras';
   const [busqueda, setBusqueda] = useState('');
   const [vendedor, setVendedor] = useState('');
+  const [region, setRegion] = useState('');
   const [orden, setOrden] = useState<'pendientes' | 'recientes'>('pendientes');
   const [limite, setLimite] = useState(40);
   const [modo, setModo] = useState<'lista' | 'mapa'>(() => { try { return localStorage.getItem('radar-modo') === 'mapa' ? 'mapa' : 'lista'; } catch { return 'lista'; } });
   const veVarias = usuario.rol !== 'vendedor';
   const cambiarModo = (m: 'lista' | 'mapa') => { setModo(m); try { localStorage.setItem('radar-modo', m); } catch { /* sin almacenamiento */ } };
 
-  // Cantidad de obras de cada vendedor, para los botones del filtro.
+  // Filtro por región: solo jefatura. Las regiones van de norte a sur; las que no calzan, al final.
+  const esJefatura = usuario.rol === 'jefatura';
+  const regiones = useMemo(() => {
+    const c = new Map<string, number>();
+    if (esJefatura) for (const o of obras) { const r = regionDe(o); c.set(r, (c.get(r) || 0) + 1); }
+    const orden = (r: string) => { const i = REGIONES.indexOf(r); return r === '' ? 999 : i === -1 ? 500 : i; };
+    return [...c.entries()].sort((a, b) => orden(a[0]) - orden(b[0]) || a[0].localeCompare(b[0]));
+  }, [obras, esJefatura]);
+  // region: '' = todas; SIN_REGION = obras sin región anotada.
+  const claveRegion = region === SIN_REGION ? '' : region;
+  const filtraRegion = esJefatura && region !== '' && regiones.some(([r]) => r === claveRegion);
+  const enRegion = useMemo(() => (filtraRegion ? obras.filter(o => regionDe(o) === claveRegion) : obras),
+    [obras, filtraRegion, claveRegion]);
+
+  // Cantidad de obras de cada vendedor (dentro de la región elegida), para los botones del filtro.
   const conteo = useMemo(() => {
     const c = new Map<string, number>();
-    if (veVarias) for (const o of obras) { const v = txt(o, 'Vendedor'); if (v) c.set(v, (c.get(v) || 0) + 1); }
+    if (veVarias) for (const o of enRegion) { const v = txt(o, 'Vendedor'); if (v) c.set(v, (c.get(v) || 0) + 1); }
     return c;
-  }, [obras, veVarias]);
+  }, [enRegion, veVarias]);
   const vendedores = useMemo(() => [...conteo.keys()].sort(), [conteo]);
 
   const lista = useMemo(() => {
     const q = normalizar(busqueda);
-    const filtradas = obras.filter(o => {
+    const filtradas = enRegion.filter(o => {
       if (vendedor && normalizar(txt(o, 'Vendedor')) !== normalizar(vendedor)) return false;
       if (!q) return true;
       return ['Empresa', 'Obra / PDV', 'Comuna', 'ID', 'Dirección'].some(k => normalizar(txt(o, k)).includes(q));
@@ -215,7 +239,7 @@ function MisObras({ usuario, universo, obras, cuentas, cargando, error, posicion
       const da = dias(a) ?? 99999, db = dias(b) ?? 99999;
       return orden === 'pendientes' ? db - da : da - db;
     });
-  }, [obras, busqueda, vendedor, orden]);
+  }, [enRegion, busqueda, vendedor, orden]);
 
   const atrasadas = useMemo(() => obras.filter(o => { const d = diasDesde(o['Última Actualización']); return d === null || d > 45; }).length, [obras]);
   const cosa = esObras ? 'obras' : 'FEDS';
@@ -264,10 +288,22 @@ function MisObras({ usuario, universo, obras, cuentas, cargando, error, posicion
           <button className="chip chip-sm" aria-pressed={orden === 'recientes'} onClick={() => setOrden('recientes')}>Recién actualizadas</button>
         </>}
       </div>
+      {esJefatura && regiones.length > 1 && (
+        <div className="rc-filters">
+          <label className="label" htmlFor="filtro-region">Región:</label>
+          <select id="filtro-region" className="rc-select" value={region}
+            onChange={e => { setRegion(e.target.value); setVendedor(''); setLimite(40); }}>
+            <option value="">Todas ({obras.length})</option>
+            {regiones.map(([r, n]) => (
+              <option key={r || SIN_REGION} value={r === '' ? SIN_REGION : r}>{r || 'Sin región'} ({n})</option>
+            ))}
+          </select>
+        </div>
+      )}
       {veVarias && vendedores.length > 1 && (
         <div className="rc-filters">
           <span className="label">Vendedor:</span>
-          <button className="chip chip-sm" aria-pressed={!vendedor} onClick={() => setVendedor('')}>Todos <span className="n">{obras.length}</span></button>
+          <button className="chip chip-sm" aria-pressed={!vendedor} onClick={() => setVendedor('')}>Todos <span className="n">{enRegion.length}</span></button>
           {vendedores.map(v => (
             <button key={v} className="chip chip-sm" aria-pressed={vendedor === v} onClick={() => setVendedor(vendedor === v ? '' : v)}>
               {v} <span className="n">{conteo.get(v)}</span>
@@ -279,7 +315,7 @@ function MisObras({ usuario, universo, obras, cuentas, cargando, error, posicion
         <ResumenVendedor universo={universo} nombre="Tu cartera" obras={obras} matrices={nGestion(usuario.vendedor)} />
       )}
       {veVarias && vendedor && !cargando && (
-        <ResumenVendedor universo={universo} nombre={vendedor} obras={obras.filter(o => normalizar(txt(o, 'Vendedor')) === normalizar(vendedor))} matrices={nGestion(vendedor)} />
+        <ResumenVendedor universo={universo} nombre={vendedor} obras={enRegion.filter(o => normalizar(txt(o, 'Vendedor')) === normalizar(vendedor))} matrices={nGestion(vendedor)} />
       )}
 
       {error && <p className="notice">{error}</p>}
